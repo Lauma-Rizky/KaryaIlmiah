@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pencarian Karya Ilmiah — Crossref API</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Merriweather:wght@700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="header-atas">
+        <div class="header-content">
+            <span class="label-kecil">Data: Crossref</span>
+            <h1>Cari Karya Ilmiah</h1>
+            <p>Jurnal, buku, dan prosiding dari seluruh dunia. Filter sesuai kebutuhan.</p>
+        </div>
+    </header>
+    <main class="main-container">
+<!-- filter -->
+        <section class="filter-box">
+            <div class="f-group">
+                <label for="search-query">Kata kunci</label>
+                <input type="text" id="search-query" placeholder="deep learning, climate change..." value="deep learning">
+            </div>
+            <div class="f-group">
+                <label for="filter-type">Jenis</label>
+                <select id="filter-type">
+                    <option value="">Semua Jenis</option>
+                    <option value="journal-article">Artikel Jurnal</option>
+                    <option value="proceedings-article">Prosiding</option>
+                    <option value="book-chapter">Bab Buku</option>
+                    <option value="book">Buku</option>
+                    <option value="posted-content">Preprint</option>
+                    <option value="dissertation">Disertasi</option>
+                    <option value="report">Laporan</option>
+                </select>
+            </div>
+            <div class="f-group">
+                <label for="filter-year">Dari Tahun</label>
+                <input type="number" id="filter-year" placeholder="mis. 2020" min="1800" max="2100">
+            </div>
+            <div class="f-group">
+                <label for="filter-year-to">Sampai Tahun</label>
+                <input type="number" id="filter-year-to" placeholder="mis. 2024" min="1800" max="2100">
+            </div>
+            <div class="f-group">
+                <label for="filter-sort">Urutkan</label>
+                <select id="filter-sort">
+                    <option value="relevance">Relevansi</option>
+                    <option value="published">Tahun Terbaru</option>
+                    <option value="is-referenced-by-count">Paling Banyak Disitasi</option>
+                </select>
+            </div>
+            <button class="btn-cari" id="search-btn">Cari <svg class="ikon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+        </section>
+<!-- info hasil -->
+        <div class="result-info">
+            <span id="result-count">Belum ada pencarian</span>
+        </div>
+<!-- hasil -->
+        <div id="paper-list" class="list-karya">
+            <div class="status">
+                Ketik kata kunci lalu klik <strong>Cari</strong>.
+            </div>
+        </div>
+<!-- paginasi -->
+        <div class="pagination" id="pagination" style="display:none;">
+            <button id="prev-btn"><svg class="ikon" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Sebelumnya</button>
+            <span class="page-info" id="page-info">Halaman 1</span>
+            <button id="next-btn">Berikutnya <svg class="ikon" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+        </div>
+    </main>
+    <footer>
+        Sumber data: <a href="https://www.crossref.org" target="_blank" rel="noopener">Crossref API</a>
+    </footer>
+    <script>
+// config
+        const API = 'https://api.crossref.org/works';
+        const PAGE_SIZE = 10; // hasil per halaman
+        const MAX_OFFSET = 10000; // batas offset Crossref 
+// elemen dom
+        const inpquery  = document.getElementById('search-query');
+        const selType  = document.getElementById('filter-type');
+        const yearInput   = document.getElementById('filter-year');
+        const yearToInput = document.getElementById('filter-year-to');
+        const sortSelect  = document.getElementById('filter-sort');
+        const searchBtn   = document.getElementById('search-btn');
+        const elhasil    = document.getElementById('paper-list');
+        const countLabel  = document.getElementById('result-count');
+        const pagination  = document.getElementById('pagination');
+        const prevBtn     = document.getElementById('prev-btn');
+        const nextBtn     = document.getElementById('next-btn');
+        const pageInfo    = document.getElementById('page-info');
+        let offset = 0;
+        let totalData  = 0;
+        let loading     = false;
+        async function cariData(isReset = true) {
+            const query = inpquery.value.trim();
+            if (loading) return;
+            const yFrom = parseInt(yearInput.value, 10);
+            const yTo = parseInt(yearToInput.value, 10);
+            if (yFrom && yTo && yFrom > yTo) {
+                elhasil.innerHTML = '<div class="status error">"Dari Tahun" tidak boleh lebih besar dari "Sampai Tahun".</div>';
+                return;
+}
+            if (isReset) offset = 0;
+            loading = true;
+            searchBtn.disabled = true;
+            showLoading('Mencari karya ilmiah...');
+            try {
+// setup parameter url
+                const url = new URL(API);
+                if (query) url.searchParams.set('query', query);
+                url.searchParams.set('rows', PAGE_SIZE);
+                url.searchParams.set('offset', offset);
+                const sortValue = (!query && sortSelect.value === 'relevance')
+                    ? 'is-referenced-by-count'
+                    : sortSelect.value;
+                url.searchParams.set('sort', sortValue);
+                url.searchParams.set('order', 'desc');
+                url.searchParams.set('mailto', '24210126@unima.ac.id'); // polite pool Crossref
+                // Filter (bisa lebih dari satu, dipisah koma)
+                const filters = [];
+                if (selType.value) filters.push(`type:${selType.value}`);
+                if (yearInput.value)   filters.push(`from-pub-date:${yearInput.value}-01-01`);
+                if (yearToInput.value) filters.push(`until-pub-date:${yearToInput.value}-12-31`);
+                if (filters.length) url.searchParams.set('filter', filters.join(','));
+                const response = await fetch(url.toString(), {
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status} ${response.statusText}`);
+}
+                const data = await response.json();
+                if (!data.message || !Array.isArray(data.message.items)) {
+                    throw new Error('Format respons tidak valid');
+}
+                totalData = data.message['total-results'] || 0;
+                renderResults(data.message.items);
+            } catch (error) {
+                console.error('Fetch error:', error);
+                elhasil.innerHTML = `
+                    <div class="status error">
+                        Gagal mengambil data dari Crossref.<br>
+                        <small style="opacity:0.7;">${esc(error.message)}</small><br><br>
+                        Coba lagi beberapa saat atau periksa koneksi internet Anda.
+                    </div>`;
+                countLabel.textContent = 'Gagal memuat data';
+                pagination.style.display = 'none';
+            } finally {
+                loading = false;
+                searchBtn.disabled = false;
+}
+}
+        function renderResults(items) {
+            if (items.length === 0) {
+                elhasil.innerHTML = `
+                    <div class="status">
+                        Tidak ada karya ilmiah yang cocok.<br>
+                        Coba ubah kata kunci atau filter Anda.
+                    </div>`;
+                countLabel.innerHTML = `Menampilkan <strong>0</strong> hasil`;
+                pagination.style.display = 'none';
+                return;
+}
+            countLabel.innerHTML =
+                `Menampilkan <strong>${offset + 1}–${offset + items.length}</strong> dari sekitar <strong>${fmtAngka(totalData)}</strong> hasil`;
+            elhasil.innerHTML = '';
+            items.forEach(item => elhasil.appendChild(buatCard(item)));
+// Paginasi
+            const realPages = Math.ceil(totalData / PAGE_SIZE);
+            const totalPages = Math.min(realPages, MAX_OFFSET / PAGE_SIZE);
+            const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+            pagination.style.display = 'flex';
+            pageInfo.textContent = `Halaman ${currentPage} dari ${fmtAngka(totalPages)}` +
+                (realPages > totalPages ? ' (batas Crossref)' : '');
+            prevBtn.disabled = currentPage <= 1;
+            nextBtn.disabled = currentPage >= totalPages;
+}
+        function buatCard(item) {
+            const div = document.createElement('div');
+            div.className = 'karya-item';
+            const title     = cekJudul(item);
+            const authors   = cekPenulis(item);
+            const journal   = getJournal(item);
+            const year      = getYear(item);
+            const doi       = item.DOI || '';
+            const link      = item.URL || (doi ? `https://doi.org/${doi}` : '');
+            const type      = item.type || 'unknown';
+            const cites     = item['is-referenced-by-count'] || 0;
+            const abstract  = getAbstract(item);
+            const safeLink = link ? escapeAttr(link) : '#';
+            const titleHtml = link
+                ? `<a href="${safeLink}" target="_blank" rel="noopener">${esc(title)}</a>`
+                : esc(title);
+            div.innerHTML = `
+                <h3>${titleHtml}</h3>
+                ${authors ? `<div class="authors">${esc(authors)}</div>` : ''}
+                <div class="meta">
+                    <span>${esc(typeLabel(type))}</span>
+                    ${year ? `<span>${esc(year)}</span>` : ''}
+                    ${journal ? `<span>${esc(journal)}</span>` : ''}
+                    <span>${cites} sitasi</span>
+                    ${doi ? `<span>DOI ${esc(doi)}</span>` : ''}
+                </div>
+                ${abstract ? `<div class="abstract">${esc(abstract)}</div>` : ''}
+            `;
+            return div;
+}
+// helper
+        function cekJudul(item) {
+            if (Array.isArray(item.title) && item.title.length) return item.title[0];
+            if (typeof item.title === 'string') return item.title;
+            return '(Tanpa judul)';
+}
+        function cekPenulis(item) {
+            if (!Array.isArray(item.author) || item.author.length === 0) return '';
+            const names = item.author
+                .map(a => [a.given, a.family].filter(Boolean).join(' '))
+                .filter(Boolean);
+            if (names.length <= 3) return names.join(', ');
+            return names.slice(0, 3).join(', ') + `, et al. (${names.length} penulis)`;
+}
+        function getJournal(item) {
+            if (Array.isArray(item['container-title']) && item['container-title'].length) {
+                return item['container-title'][0];
+}
+            if (item.publisher) return item.publisher;
+            return '';
+}
+        function getYear(item) {
+            const dateFields = ['published-print', 'published-online', 'published', 'issued', 'created'];
+            for (const f of dateFields) {
+                const parts = item[f]?.['date-parts']?.[0];
+                if (parts && parts[0]) return String(parts[0]); 
+}
+            return '';
+}
+        function getAbstract(item) {
+            if (!item.abstract) return '';
+// clean tag xml
+            let text = String(item.abstract);
+            text = text.replace(/<[^>]+>/g, ' ');           // hapus semua tag
+            text = text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+                    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+                    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(parseInt(d, 10)));
+            text = text.replace(/\s+/g, ' ').trim();
+            if (text.length > 320) text = text.slice(0, 320) + '…';
+            return text;
+}
+        function typeLabel(type) {
+            const map = {
+                'journal-article': 'Artikel Jurnal',
+                'proceedings-article': 'Prosiding',
+                'book-chapter': 'Bab Buku',
+                'book': 'Buku',
+                'posted-content': 'Preprint',
+                'dissertation': 'Disertasi',
+                'report': 'Laporan',
+                'reference-entry': 'Entri Referensi',
+                'peer-review': 'Peer Review',
+                'dataset': 'Dataset'
+            };
+            return map[type] || type;
+}
+        function fmtAngka(n) {
+            if (!n && n !== 0) return '-';
+            return Number(n).toLocaleString('id-ID');
+}
+        function esc(str) {
+            if (str === undefined || str === null) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+}
+        function escapeAttr(str) {
+            return String(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+        function showLoading(msg) {
+            elhasil.innerHTML = `
+                <div class="status">
+                    <div class="spinner"></div>
+                    ${esc(msg)}
+                </div>`;
+            countLabel.textContent = 'Memuat...';
+            pagination.style.display = 'none';
+}
+// event
+        searchBtn.addEventListener('click', () => cariData(true));
+        inpquery.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') cariData(true);
+});
+        [selType, sortSelect, yearInput, yearToInput].forEach(el =>
+            el.addEventListener('change', () => cariData(true))
+);
+        prevBtn.addEventListener('click', () => {
+            if (offset >= PAGE_SIZE) {
+                offset -= PAGE_SIZE;
+                cariData(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+});
+        nextBtn.addEventListener('click', () => {
+            if (offset + PAGE_SIZE < Math.min(totalData, MAX_OFFSET)) {
+                offset += PAGE_SIZE;
+                cariData(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+});
+// jalankan saat load
+        cariData(true);
+    </script>
+</body>
+</html>
